@@ -125,7 +125,7 @@ constant `c` becomes `c[k]`. CTModels only knows block and component keys, and a
 is neither. The function is evaluated once per component, which is negligible for an
 initial guess.
 
-**Time grid on a range.** `x[1:2](T) := X` is rejected with a suggestion (one line per
+**Time grid on a range.** `x[1:2](T) := X` is rejected (`PreconditionError`) with a suggestion (one line per
 component, or `x(T) := X`). Splitting `X` would require guessing its layout — a matrix
 with times by rows or by columns, or a vector of vectors — that CTModels does not define
 for part of a block.
@@ -158,20 +158,31 @@ global variable of the same name). The rule for users is: refer to a component a
 
 ## Errors
 
-| Error | When | Exception |
+| Error | Detected | Exception |
 | --- | --- | --- |
-| unrecognised statement | expansion | `ParsingError` |
+| unrecognised statement, alias with a non-name left-hand side | expansion | `ParsingError` |
 | unsupported left-hand side or index | expansion | `ParsingError` |
 | same left-hand side twice (`q(t)` and `q`, `x[1]` twice) | expansion | `ParsingError` |
-| wrong time name (`u(s) := s` when the time is `t`) | run time | `ErrorException` |
+| wrong time name (`u(s) := s` when the time is `t`) | run time | `IncorrectArgument` |
 | unknown name in `y[1]`, index out of range | run time | `IncorrectArgument` |
-| time grid on a range, constant of the wrong length | run time | `IncorrectArgument` |
-| two keys for one component (`x[1]` and `x₁`) | run time | `IncorrectArgument` |
+| constant of the wrong length on a range | run time | `IncorrectArgument` |
+| two keys for one component (`x[1]` and `x₁`) | run time | `PreconditionError` |
+| time grid on a range | run time | `PreconditionError` |
 | block and component (`x` and `x[1]`), dimensions, unknown key | run time | `IncorrectArgument` (CTModels) |
 
-At expansion time, the parser raises plain `ErrorException`s, which the macro turns into
-a `ParsingError` carrying the line of the block. Run-time errors are typed CTBase
-exceptions (`EXC1`), built with `got`, `expected` and `suggestion`.
+Every error is a typed CTBase exception (`EXC1`). The type follows the choice rule: an
+error about one value is an `IncorrectArgument` (with `got` and `expected`), an error
+about two things together — two specifications of one component, a range together with
+a grid — is a `PreconditionError` (with `reason`). CTModels types its own duplicates as
+`IncorrectArgument`; `@init` follows the rule rather than that precedent.
+
+**How expansion-time errors reach the user.** While it reads the block,
+`_collect_init_specs` throws a `ParsingError` with a message and a suggestion. The macro
+catches **only** `ParsingError`, and re-emits it with `__throw`, which adds the line of
+the block and returns a `throw` expression: as in `@def`, the error is detected when the
+macro expands and thrown when the generated code runs. Any other exception raised while
+reading the block is a bug of the parser, and propagates unchanged instead of being shown
+to the user as a syntax error.
 
 Duplicates are detected at the earliest point possible: the same key twice is visible at
 expansion time; two keys naming one component only once the model resolves them.

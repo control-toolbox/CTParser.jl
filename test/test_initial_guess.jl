@@ -593,13 +593,20 @@ function test_initial_guess() # debug
             :(x[1.0] := 0.0),
             :(x[1][2] := 0.0),
         )
-            @test_throws ErrorException CTParser._collect_init_specs(ex, 0, "")
+            @test_throws CTBase.ParsingError CTParser._collect_init_specs(ex, 0, "")
         end
-        @test_throws CTBase.ParsingError Base.redirect_stdout(Base.devnull) do
+        # @init re-emits the ParsingError with the line of the block and its suggestion
+        err = try
             @init ocp_fixed begin
                 x[end](t) := t
             end
+        catch e
+            e
         end
+        @test err isa CTBase.ParsingError
+        @test occursin("Unsupported index in @init", err.msg)
+        @test startswith(err.msg, "Line ")
+        @test occursin("integer literal", err.suggestion)
     end
 
     @testset "duplicate left-hand sides rejected at expansion time" begin
@@ -613,7 +620,7 @@ function test_initial_guess() # debug
                 q := 0.0
             end,
         )
-            @test_throws ErrorException CTParser._collect_init_specs(ex, 0, "")
+            @test_throws CTBase.ParsingError CTParser._collect_init_specs(ex, 0, "")
         end
         @test_throws CTBase.ParsingError Base.redirect_stdout(Base.devnull) do
             @init ocp_fixed begin
@@ -734,12 +741,18 @@ function test_initial_guess() # debug
             q[1](t) := t
         end
 
-        # same component written in two ways
-        @test_throws CTBase.IncorrectArgument @init ocp_fixed begin
-            x[1](t) := t
-            q(t) := t
+        # same component written in two ways (relational: PreconditionError, EXC1)
+        err = try
+            @init ocp_fixed begin
+                x[1](t) := t
+                q(t) := t
+            end
+        catch e
+            e
         end
-        @test_throws CTBase.IncorrectArgument @init ocp_fixed begin
+        @test err isa CTBase.PreconditionError
+        @test occursin("x[1] and q", err.reason)
+        @test_throws CTBase.PreconditionError @init ocp_fixed begin
             x[1:2](t) := [t, t]
             x[2] := 0.0
         end
@@ -753,7 +766,7 @@ function test_initial_guess() # debug
         # time grid on a range
         T = [0.0, 1.0]
         X = [0.0 0.0; 1.0 1.0]
-        @test_throws CTBase.IncorrectArgument @init ocp_fixed begin
+        @test_throws CTBase.PreconditionError @init ocp_fixed begin
             x[1:2](T) := X
         end
 
@@ -807,7 +820,7 @@ function test_initial_guess() # debug
         @test x0[2] ≈ 1.0
 
         # Test 3: Invalid - using t instead of s should fail
-        @test_throws ErrorException Base.redirect_stdout(Base.devnull) do
+        @test_throws CTBase.IncorrectArgument Base.redirect_stdout(Base.devnull) do
             @init ocp_s begin
                 u(t) := t
             end
@@ -884,7 +897,7 @@ function test_initial_guess() # debug
         CTModels.validate_initial_guess(ocp_tau, ig3)
 
         # Error: wrong time variable name
-        @test_throws ErrorException Base.redirect_stdout(Base.devnull) do
+        @test_throws CTBase.IncorrectArgument Base.redirect_stdout(Base.devnull) do
             @init ocp_tau begin
                 u(t) := t
             end
@@ -912,12 +925,11 @@ function test_initial_guess() # debug
             err = e
         end
 
-        @test err isa ErrorException
-        err_msg = sprint(showerror, err)
-        @test occursin("Incorrect time variable", err_msg)
-        @test occursin(":t", err_msg)
-        @test occursin("\"s\"", err_msg)
-        @test occursin(":s", err_msg)
+        @test err isa CTBase.IncorrectArgument
+        @test occursin("Incorrect time variable", err.msg)
+        @test err.got == "t"
+        @test startswith(err.expected, "s")
+        @test occursin("Use s instead of t", err.suggestion)
     end
 
     @testset "time-dependent alias (phi = 2pi * t)" begin

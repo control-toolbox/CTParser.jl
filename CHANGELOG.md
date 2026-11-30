@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### ✨ New Features
 
-- **Indexed left-hand sides in `@init`** ([#434](https://github.com/control-toolbox/CTParser.jl/issues/434)): `@init` accepts the indexed forms `@def` accepts, `x[1](t) := …`, `x[2] := …`, `x[1](T) := …`, `x[1:2](t) := …`, `x[1:2] := …`, for the state, the control and the variable (`w[2] := 1.5`). The index is an integer literal or a range `a:b` of integer literals, after alias substitution. An indexed left-hand side is resolved to component names when the generated code runs (with `x = (r, v) ∈ R², state`, `x[1]` is `r`); a range is split per component, and a time grid on a range is not supported. `x[1]` and `x₁` in the same block are reported as one component initialised twice.
+- **Indexed left-hand sides in `@init`** ([#434](https://github.com/control-toolbox/CTParser.jl/issues/434)): `@init` accepts the indexed forms `@def` accepts, `x[1](t) := …`, `x[2] := …`, `x[1](T) := …`, `x[1:2](t) := …`, `x[1:2] := …`, for the state, the control and the variable (`w[2] := 1.5`). The index is an integer literal or a range `a:b` of integer literals, after alias substitution. An indexed left-hand side is resolved to component names when the generated code runs (with `x = (r, v) ∈ R², state`, `x[1]` is `r`); a range is split per component, and a time grid on a range is not supported (`CTBase.PreconditionError`). `x[1]` and `x₁` in the same block are reported as one component initialised twice (`CTBase.PreconditionError`); an unknown name or an index out of range is a `CTBase.IncorrectArgument`.
 
 ### 🛠 Enhancements
 
@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐛 Fixed
 
+- **`@init` raises typed errors only** (`EXC1`). A time variable that is not the time name of the problem (`u(s) := s` when the time is `t`) is a `CTBase.IncorrectArgument` with `got`, `expected` and `suggestion`; it was an `ErrorException`. While reading the block, the parser throws `CTBase.ParsingError` (with a suggestion) instead of `error(...)`, and the macro re-emits only `ParsingError`s with the line of the block: any other exception is a parser bug and is no longer disguised as a syntax error.
+
 - `ParsingError` no longer renders a stray blank `│` line after the error header: `__throw` stores the message as `Line n: …`, without a leading newline ([#432](https://github.com/control-toolbox/CTParser.jl/issues/432)).
 
 ### 📚 Documentation
@@ -31,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### ✅ Compatibility
 
-- **No breaking changes**: only the internal, generated names of the functions change, and `@init` accepts more left-hand sides. A left-hand side written twice in one `@init` block (`q(t) := …` and `q := …`) is now a `ParsingError` at expansion time, instead of Julia's "duplicate field name" error when the code runs. See [BREAKING.md](BREAKING.md).
+- **No breaking changes**: only the internal, generated names of the functions change, and `@init` accepts more left-hand sides. A left-hand side written twice in one `@init` block (`q(t) := …` and `q := …`) is now a `ParsingError` at expansion time, instead of Julia's "duplicate field name" error when the code runs, and a wrong time variable in `@init` is a `CTBase.IncorrectArgument` instead of an `ErrorException`. As for the typed errors of the ExaModels extension in 0.9.6, a more precise exception type is not treated as breaking. See [BREAKING.md](BREAKING.md).
 
 ## [0.9.6] - 2026-11-12
 

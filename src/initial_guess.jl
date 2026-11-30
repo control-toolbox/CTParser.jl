@@ -69,9 +69,9 @@ Return the [`InitKey`](@ref) of an `@init` left-hand side.
 
 # Throws
 
-- `ErrorException`: for an unsupported index (`x[end]`, `x[1:2:3]`, `x[i]` with `i` not an
-  alias) or any other left-hand side (`x[1, 2]`, `x[1][2]`, `(q + v)`). `@init` turns it
-  into a `CTBase.ParsingError` that carries the line of the block.
+- `CTBase.ParsingError`: for an unsupported index (`x[end]`, `x[1:2:3]`, `x[i]` with `i`
+  not an alias) or any other left-hand side (`x[1, 2]`, `x[1][2]`, `(q + v)`). `@init`
+  re-emits it with the line of the block.
 
 # Example
 
@@ -87,13 +87,19 @@ function __init_key(lhs)::InitKey
     lhs isa Symbol && return lhs
     if lhs isa Expr && lhs.head == :ref && length(lhs.args) == 2 && lhs.args[1] isa Symbol
         idx = __init_index(lhs.args[2])
-        isnothing(idx) && error(
-            "Unsupported index in @init: $lhs. The index must be an integer literal or a range a:b of integer literals (aliases are substituted first).",
+        isnothing(idx) && throw(
+            ERR.ParsingError(
+                "Unsupported index in @init: $lhs";
+                suggestion="The index must be an integer literal or a range a:b of integer literals; an alias such as i = 2 is substituted first",
+            ),
         )
         return (lhs.args[1], idx)
     end
-    return error(
-        "Unsupported left-hand side in @init: $lhs. Accepted forms: x, x[i] and x[i:j], followed by := or by (arg) :=.",
+    throw(
+        ERR.ParsingError(
+            "Unsupported left-hand side in @init: $lhs";
+            suggestion="Accepted forms: x, x[i] and x[i:j], followed by := or by (arg) :=",
+        ),
     )
 end
 
@@ -206,7 +212,8 @@ constant `c` gives `c[k]`. A time grid `(T, X)` on a range is not supported: the
 
 # Throws
 
-- `CTBase.IncorrectArgument`: the value is a time grid, or a constant whose length is not `n`.
+- `CTBase.PreconditionError`: the value is a time grid (a range combined with a grid).
+- `CTBase.IncorrectArgument`: the value is a constant whose length is not `n`.
 """
 function __init_split(val, n::Int, temporal::Bool, key)
     lhs = __init_key_string(key)
@@ -214,10 +221,9 @@ function __init_split(val, n::Int, temporal::Bool, key)
         return Any[t -> val(t)[k] for k in 1:n]
     elseif temporal
         throw(
-            ERR.IncorrectArgument(
-                "Time grid on a range of components in @init: $lhs";
-                got="$lhs(T) := data",
-                expected="a function of time or a constant on a range of components",
+            ERR.PreconditionError(
+                "Time grid on a range of components in @init: $lhs(T) := data";
+                reason="a range is split per component, and the layout of grid data for part of a block is not defined",
                 suggestion="Give one line per component ($(key[1])[i](T) := ...), or initialise the whole block ($(key[1])(T) := ...)",
                 context="@init indexed left-hand side",
             ),
@@ -261,9 +267,9 @@ Mixing a component with its whole block (`x[1]` and `x`) is rejected by `CTModel
 
 # Throws
 
-- `CTBase.IncorrectArgument`: two specifications initialise the same component, or an
-  indexed key cannot be resolved or split (see [`__init_component_keys`](@ref) and
-  [`__init_split`](@ref)).
+- `CTBase.PreconditionError`: two specifications initialise the same component.
+- `CTBase.IncorrectArgument`, `CTBase.PreconditionError`: an indexed key cannot be
+  resolved or split (see [`__init_component_keys`](@ref) and [`__init_split`](@ref)).
 """
 function __init_namedtuple(ocp, entries...)
     keys = Symbol[]
@@ -282,10 +288,9 @@ function __init_namedtuple(ocp, entries...)
             j = findfirst(==(k), keys)
             if !isnothing(j)
                 throw(
-                    ERR.IncorrectArgument(
+                    ERR.PreconditionError(
                         "Component initialised twice in @init: $k";
-                        got="both $(sources[j]) and $(__init_key_string(key))",
-                        expected="each component initialised once",
+                        reason="$(sources[j]) and $(__init_key_string(key)) both name the component $k",
                         suggestion="Remove one of the two specifications",
                         context="@init indexed left-hand side",
                     ),
@@ -348,26 +353,22 @@ function __gen_temporal_value(pref, ocp, arg, rhs, arg_in_rhs)
     if arg_in_rhs
         # arg appears in rhs → must be a time-dependent function
         # Validate at runtime that arg matches time_name(ocp)
+        e_pref = ERR
         code = quote
             let _expected = Symbol($pref.time_name($ocp))
                 if $arg_quoted != _expected
-                    error(
-                        "Incorrect time variable in @init: " *
-                        "used :" *
-                        string($arg_quoted) *
-                        " but time_name(ocp) is " *
-                        "\"" *
-                        $pref.time_name($ocp) *
-                        "\" " *
-                        "(expected :" *
-                        string(_expected) *
-                        "). " *
-                        "Please use :" *
-                        string(_expected) *
-                        " instead of :" *
-                        string($arg_quoted) *
-                        " " *
-                        "in your @init block.",
+                    throw(
+                        $e_pref.IncorrectArgument(
+                            "Incorrect time variable in @init: " * string($arg_quoted);
+                            got=string($arg_quoted),
+                            expected=string(_expected) * " (the time name of the problem)",
+                            suggestion="Use " *
+                                       string(_expected) *
+                                       " instead of " *
+                                       string($arg_quoted) *
+                                       " in your @init block",
+                            context="@init time-dependent specification",
+                        ),
                     )
                 end
             end
@@ -409,18 +410,15 @@ This function dispatches based on the specification kind (`:constant` or
 - `code::Expr`: expression to insert in the generated code.
 """
 function __gen_spec_value(pref, ocp, spec)
-    kind = spec[1]
-    if kind == :constant
+    # _collect_init_specs only produces the kinds :constant and :temporal
+    if spec[1] == :constant
         rhs = spec[2]
         val_sym = __symgen(:init_val)
         code = :($val_sym = $rhs)
         return val_sym, code
-    elseif kind == :temporal
-        arg, rhs, arg_in_rhs = spec[2], spec[3], spec[4]
-        return __gen_temporal_value(pref, ocp, arg, rhs, arg_in_rhs)
-    else
-        error("Unknown spec kind: $kind")
     end
+    arg, rhs, arg_in_rhs = spec[2], spec[3], spec[4]
+    return __gen_temporal_value(pref, ocp, arg, rhs, arg_in_rhs)
 end
 
 """
@@ -532,8 +530,10 @@ so `x[1](t)` does not refer to an earlier `x₁(t) := …`.
 
 # Throws
 
-- `ErrorException`: for an unrecognised statement, an unsupported left-hand side or index,
-  or a left-hand side written twice. `@init` turns it into a `CTBase.ParsingError`.
+- `CTBase.ParsingError`: for an unrecognised statement, an alias whose left-hand side is not
+  a name, an unsupported left-hand side or index, or a left-hand side written twice.
+  `@init` re-emits it with the line of the block; any other exception is a parser bug and
+  propagates as it is.
 """
 function _collect_init_specs(ex, lnum::Int, line_str::String)
     aliases = OrderedCollections.OrderedDict{Union{Symbol,Expr},Any}()
@@ -545,8 +545,11 @@ function _collect_init_specs(ex, lnum::Int, line_str::String)
     # Two keys naming the same component in different ways (x[1] and x₁) are only known
     # to be the same when the generated code runs.
     function push_key!(key, lhs)
-        key in keys && error(
-            "Duplicate left-hand side in @init: $lhs is initialised more than once. Remove one of the specifications.",
+        key in keys && throw(
+            ERR.ParsingError(
+                "Duplicate left-hand side in @init: $lhs is initialised more than once";
+                suggestion="Remove one of the specifications of $lhs",
+            ),
         )
         push!(keys, key)
     end
@@ -568,8 +571,11 @@ function _collect_init_specs(ex, lnum::Int, line_str::String)
         @match st begin
             # Alias: store for future substitution
             :($lhs = $rhs) => begin
-                lhs isa Symbol || error(
-                    "Unsupported alias left-hand side in @init: $lhs (only Symbol allowed)",
+                lhs isa Symbol || throw(
+                    ERR.ParsingError(
+                        "Unsupported alias left-hand side in @init: $lhs";
+                        suggestion="An alias is name = expression; for a specification, write $lhs := ...",
+                    ),
                 )
                 aliases[lhs] = rhs
             end
@@ -614,8 +620,11 @@ function _collect_init_specs(ex, lnum::Int, line_str::String)
 
             # Fallback: strict mode - reject unrecognized statements
             _ => begin
-                error(
-                    "Unrecognized statement in @init block: $st. Only alias assignments (a = expr) and specifications (lhs := rhs or lhs(arg) := rhs) are allowed.",
+                throw(
+                    ERR.ParsingError(
+                        "Unrecognized statement in @init block: $st";
+                        suggestion="Only alias assignments (a = expr) and specifications (lhs := rhs or lhs(arg) := rhs) are allowed",
+                    ),
                 )
             end
         end
@@ -743,9 +752,10 @@ a time grid on a range is not supported.
 A specification can refer to an earlier one in its right-hand side, written as the
 earlier left-hand side: `x[1](t)` refers to `x[1](t) := …`, not to `x₁(t) := …`.
 
-A left-hand side written twice is a `CTBase.ParsingError` at expansion time; two
-left-hand sides naming the same component (`x[1]` and `x₁`), an out-of-range index or an
-unknown name are a `CTBase.IncorrectArgument` when the generated code runs.
+A left-hand side written twice is a `CTBase.ParsingError`, detected at expansion time;
+two left-hand sides naming the same component (`x[1]` and `x₁`) are a
+`CTBase.PreconditionError`, and an out-of-range index or an unknown name a
+`CTBase.IncorrectArgument`, detected when the generated code runs.
 
 The macro itself only rewrites this DSL into a `NamedTuple`-based
 representation. All dimensional checks, interpretation of aliases and
@@ -777,13 +787,15 @@ When `log = true`, the macro additionally prints a human-readable
 
 # Throws
 
-- `CTBase.ParsingError`: at expansion time, for an unrecognised statement, an unsupported
-  left-hand side or index, a left-hand side written twice, or a trailing argument other
-  than `log = …`.
-- `CTBase.IncorrectArgument`: when the generated code runs, for an indexed left-hand side
-  that cannot be resolved (unknown name, index out of range, time grid on a range,
-  constant of the wrong length), for two specifications of the same component, and for
-  any inconsistency `CTModels` detects (dimension, block mixed with components).
+- `CTBase.ParsingError`: detected at expansion time, for an unrecognised statement, an
+  unsupported left-hand side or index, a left-hand side written twice, or a trailing
+  argument other than `log = …`.
+- `CTBase.IncorrectArgument`: when the generated code runs, for a time variable that is not
+  the time name of the problem, an indexed left-hand side that cannot be resolved
+  (unknown name, index out of range), a constant of the wrong length on a range, and any
+  inconsistency `CTModels` detects (dimension, block mixed with components).
+- `CTBase.PreconditionError`: when the generated code runs, for two specifications of the
+  same component (`x[1]` and `x₁`) and for a time grid on a range.
 
 See the developer page "The `@init` macro" for the design.
 
@@ -841,9 +853,11 @@ macro init(ocp, e, rest...)
     log_str, code = try
         init_fun(ocp, e, lnum, line_str)
     catch err
-        # Catch any ErrorException from parsing and convert to __throw
-        if err isa ErrorException
-            throw_expr = CTParser.__throw(err.msg, lnum, line_str)
+        # A ParsingError raised while reading the block is re-emitted with the line of the
+        # block, and thrown when the generated code runs. Any other exception is a bug of
+        # the parser and propagates as it is.
+        if err isa ERR.ParsingError
+            throw_expr = CTParser.__throw(err.msg, lnum, line_str; suggestion=err.suggestion)
             return esc(throw_expr)
         else
             rethrow()
