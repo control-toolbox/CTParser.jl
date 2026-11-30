@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The names of the generated functions are pinned in `test/test_onepass_fun_bis.jl`.
 
+### 🐛 Fixed
+
+- `ParsingError` no longer renders a stray blank `│` line after the error header: `__throw` stores the message as `Line n: …`, without a leading newline ([#432](https://github.com/control-toolbox/CTParser.jl/issues/432)).
+
 ### 📚 Documentation
 
 - ct-conventions pinned at `v0.13.0` and ct-agents at `v0.5.0` in `AGENTS.md`.

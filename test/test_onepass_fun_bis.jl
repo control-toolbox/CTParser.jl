@@ -20,6 +20,9 @@ function test_onepass_fun_bis()
         @test err.suggestion == "try this"
         @test occursin("Line 42: dummy line", err.msg)
         @test occursin("test message", err.msg)
+        # the message starts with the line, no stray blank line in the display (#432)
+        @test startswith(err.msg, "Line 42: dummy line")
+        @test !startswith(err.msg, "\n")
         err = try
             eval(CTParser.__throw("test message", 42, "dummy line"))
         catch e
