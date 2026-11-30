@@ -1538,4 +1538,79 @@ function test_onepass_fun_bis()
         end
         @test_throws DimensionMismatch CTModels.dynamics(o)(zeros(2), 0.0, x[1:2], u, v)
     end
+
+    @testset "readable names of the generated functions" begin
+        println("readable names of the generated functions (bis)")
+
+        # #433: each generated function says what it is, and keeps a gensym suffix
+        name(f) = string(nameof(typeof(f)))
+        o = @def begin
+            t ∈ [0, 1], time
+            x ∈ R², state
+            u ∈ R, control
+            x(0) == [0, 0], eq1
+            x₁(1) + x₂(1) == 1
+            x₂(t) * u(t) ≤ 1, c
+            x₁(t) + u(t) ≤ 2
+            ẋ(t) == [x₂(t), u(t)]
+            x₁(1) + ∫(u(t)^2) → min
+        end
+        @test startswith(name(CTModels.dynamics(o)), "#dynamics!##")
+        @test startswith(name(CTModels.lagrange(o)), "#lagrange##")
+        @test startswith(name(CTModels.mayer(o)), "#mayer##")
+        path_funs = CTModels.path_constraints_nl(o)[2].funs
+        @test startswith(name(path_funs[1]), "#path_c!##")
+        @test startswith(name(path_funs[2]), "#path!##")
+        boundary_funs = CTModels.boundary_constraints_nl(o)[2].funs
+        @test startswith(name(boundary_funs[1]), "#boundary_eq1!##")
+        @test startswith(name(boundary_funs[2]), "#boundary!##")
+
+        # a single unlabelled constraint is returned as is, not in a CompositeConstraint;
+        # a Mayer cost alone and a Lagrange cost alone keep their names
+        o = @def begin
+            t ∈ [0, 1], time
+            x ∈ R, state
+            u ∈ R, control
+            x(0)^2 == 1
+            x(t) + u(t) ≤ 2
+            ẋ(t) == u(t)
+            x(1) → min
+        end
+        @test startswith(name(CTModels.path_constraints_nl(o)[2]), "#path!##")
+        @test startswith(name(CTModels.boundary_constraints_nl(o)[2]), "#boundary!##")
+        @test startswith(name(CTModels.mayer(o)), "#mayer##")
+        o = @def begin
+            t ∈ [0, 1], time
+            x ∈ R, state
+            u ∈ R, control
+            ẋ(t) == u(t)
+            ∫(u(t)^2) → min
+        end
+        @test startswith(name(CTModels.lagrange(o)), "#lagrange##")
+
+        # an integer label is turned into `eq<n>` before naming the function
+        o = @def begin
+            t ∈ [0, 1], time
+            x ∈ R, state
+            u ∈ R, control
+            x(t) + u(t) ≤ 2, (1)
+            ẋ(t) == u(t)
+            ∫(u(t)^2) → min
+        end
+        @test startswith(name(CTModels.path_constraints_nl(o)[2]), "#path_eq1!##")
+
+        # the dynamics given coordinate by coordinate: CTModels assembles the generated
+        # functions in a closure of its own, whose `parts` hold them as (range, function)
+        o = @def begin
+            t ∈ [0, 1], time
+            x ∈ R², state
+            u ∈ R, control
+            ∂(x₁)(t) == x₂(t)
+            ∂(x₂)(t) == u(t)
+            ∫(u(t)^2) → min
+        end
+        parts = CTModels.dynamics(o).parts
+        @test length(parts) == 2
+        @test all(part -> startswith(name(part[2]), "#dynamics!##"), parts)
+    end
 end
