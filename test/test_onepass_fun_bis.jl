@@ -1565,7 +1565,9 @@ function test_onepass_fun_bis()
         @test startswith(name(boundary_funs[1]), "#boundary_eq1!##")
         @test startswith(name(boundary_funs[2]), "#boundary!##")
 
-        # a single unlabelled constraint is returned as is, not in a CompositeConstraint;
+        # a single unlabelled constraint keeps its name; CTModels ≥ 0.21.3 wraps it in a
+        # CompositeConstraint like any group, older versions return it as is
+        single(c) = hasproperty(c, :funs) ? only(c.funs) : c
         # a Mayer cost alone and a Lagrange cost alone keep their names
         o = @def begin
             t ∈ [0, 1], time
@@ -1576,8 +1578,8 @@ function test_onepass_fun_bis()
             ẋ(t) == u(t)
             x(1) → min
         end
-        @test startswith(name(CTModels.path_constraints_nl(o)[2]), "#path!##")
-        @test startswith(name(CTModels.boundary_constraints_nl(o)[2]), "#boundary!##")
+        @test startswith(name(single(CTModels.path_constraints_nl(o)[2])), "#path!##")
+        @test startswith(name(single(CTModels.boundary_constraints_nl(o)[2])), "#boundary!##")
         @test startswith(name(CTModels.mayer(o)), "#mayer##")
         o = @def begin
             t ∈ [0, 1], time
@@ -1597,7 +1599,7 @@ function test_onepass_fun_bis()
             ẋ(t) == u(t)
             ∫(u(t)^2) → min
         end
-        @test startswith(name(CTModels.path_constraints_nl(o)[2]), "#path_eq1!##")
+        @test startswith(name(single(CTModels.path_constraints_nl(o)[2])), "#path_eq1!##")
 
         # the dynamics given coordinate by coordinate: CTModels assembles the generated
         # functions in a closure of its own, whose `parts` hold them as (range, function)
