@@ -83,13 +83,15 @@ Helper to build a static `ParsingError` expression.
 This is used for syntactic and semantic errors detected at macro
 expansion time. It formats the message with line information and wraps
 it in a `throw(ParsingError(...))` expression qualified on `ERR` (`CTBase`).
+The message is `"Line n: <line>\n<mess>"`: it starts with `Line`, without a leading
+newline, so that `CTBase` displays no blank line before it.
 
 The optional `suggestion` keyword says how to fix the error; it is stored in the
 `suggestion` field of the `ParsingError`.
 """
 function __throw(mess, n, line; suggestion=nothing)
     e_pref = ERR
-    info = string("\nLine ", n, ": ", line, "\n", mess)
+    info = string("Line ", n, ": ", line, "\n", mess)
     isnothing(suggestion) && return :(throw($e_pref.ParsingError($info)))
     return :(throw($e_pref.ParsingError($info; suggestion=$suggestion)))
 end
