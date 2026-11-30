@@ -83,13 +83,15 @@ Helper to build a static `ParsingError` expression.
 This is used for syntactic and semantic errors detected at macro
 expansion time. It formats the message with line information and wraps
 it in a `throw(ParsingError(...))` expression qualified on `ERR` (`CTBase`).
+The message is `"Line n: <line>\n<mess>"`: it starts with `Line`, without a leading
+newline, so that `CTBase` displays no blank line before it.
 
 The optional `suggestion` keyword says how to fix the error; it is stored in the
 `suggestion` field of the `ParsingError`.
 """
 function __throw(mess, n, line; suggestion=nothing)
     e_pref = ERR
-    info = string("\nLine ", n, ": ", line, "\n", mess)
+    info = string("Line ", n, ": ", line, "\n", mess)
     isnothing(suggestion) && return :(throw($e_pref.ParsingError($info)))
     return :(throw($e_pref.ParsingError($info; suggestion=$suggestion)))
 end
@@ -1032,12 +1034,20 @@ function __throw_dependent_bound(p, e1, e2, e3, side, b, what)
     )
 end
 
+# Name of the function generated for a boundary or path constraint, so that it displays
+# as `boundary_eq1!##…` or `path!##…` (#433). An unlabelled constraint has a generated
+# label (`label##…`), which tells the reader nothing and is left out.
+function __constraint_fun_name(kind, label)
+    occursin("##", string(label)) && return __symgen(kind, :!)
+    return __symgen(kind, :_, label, :!)
+end
+
 function p_constraint_fun!(p, p_ocp, e1, e2, e3, c_type, label)
     pref = FUN
     llabel = QuoteNode(label)
     code = @match c_type begin
         :boundary || :variable_fun || (:initial, rg) || (:final, rg) => begin # :initial and :final now treated as boundary
-            fun = __symgen(:fun)
+            fun = __constraint_fun_name(:boundary, label)
             x0 = __symgen(:x0)
             xf = __symgen(:xf)
             r = __symgen(:r)
@@ -1064,7 +1074,7 @@ function p_constraint_fun!(p, p_ocp, e1, e2, e3, c_type, label)
             $p_ocp, :variable; rg=($rg), lb=($e1), ub=($e3), label=($llabel)
         ))
         :state_fun || :control_fun || :mixed => begin # now all treated as path
-            fun = __symgen(:fun)
+            fun = __constraint_fun_name(:path, label)
             xt = __symgen(:xt)
             ut = __symgen(:ut)
             r = __symgen(:r)
@@ -1263,7 +1273,7 @@ function p_dynamics_fun!(p, p_ocp, x, t, e)
     xt = __symgen(:xt)
     ut = __symgen(:ut)
     e = replace_call(e, [p.x, p.u], p.t, [xt, ut])
-    fun = __symgen(:fun)
+    fun = __symgen(:dynamics!)
     r = __symgen(:r)
     args = [r, p.t, xt, ut, p.v]
     code = quote
@@ -1364,7 +1374,7 @@ function p_dynamics_coord_fun!(p, p_ocp, x, i, t, e)
     xt = __symgen(:xt)
     ut = __symgen(:ut)
     e = replace_call(e, [p.x, p.u], p.t, [xt, ut])
-    fun = __symgen(:fun)
+    fun = __symgen(:dynamics!)
     r = __symgen(:r)
     args = [r, p.t, xt, ut, p.v]
     code = quote
@@ -1454,7 +1464,7 @@ function p_lagrange_fun!(p, p_ocp, e, type)
     ut = __symgen(:ut)
     e = replace_call(e, [p.x, p.u], p.t, [xt, ut])
     ttype = QuoteNode(type)
-    fun = __symgen(:fun)
+    fun = __symgen(:lagrange)
     args = [p.t, xt, ut, p.v]
     code = quote
         function $fun($(args...))
@@ -1525,7 +1535,7 @@ end
 
 function p_mayer_fun!(p, p_ocp, e, type)
     pref = FUN
-    fun = __symgen(:fun)
+    fun = __symgen(:mayer)
     x0 = __symgen(:x0)
     xf = __symgen(:xf)
     e = replace_call(e, p.x, p.t0, x0)
@@ -1581,13 +1591,13 @@ end
 
 function p_bolza_fun!(p, p_ocp, e1, e2, type)
     pref = FUN
-    fun1 = __symgen(:fun1)
+    fun1 = __symgen(:mayer)
     x0 = __symgen(:x0)
     xf = __symgen(:xf)
     e1 = replace_call(e1, p.x, p.t0, x0)
     e1 = replace_call(e1, p.x, p.tf, xf)
     args1 = [x0, xf, p.v]
-    fun2 = __symgen(:fun2)
+    fun2 = __symgen(:lagrange)
     xt = __symgen(:xt)
     ut = __symgen(:ut)
     e2 = replace_call(e2, [p.x, p.u], p.t, [xt, ut])
