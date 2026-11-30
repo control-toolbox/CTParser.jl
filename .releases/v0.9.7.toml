@@ -1,0 +1,44 @@
+# The request of the release of CTParser v0.9.7, for the release workflow of CTActions.
+# Written by `release.jl facts`, completed by the agent after the human's validation, checked
+# by `release.jl request` and again by the workflow. The proposal is in .releases/v0.9.7.md.
+
+[release]
+package = "CTParser"
+version = "0.9.7"
+kind = "stable"
+mode = "autonomous"
+requested_by = "ocots"
+reference = "0.9.6"
+base = "090738d8f97f4d5fbbf724f1aab7ea0ee1b9c433"
+
+[versions]
+ct_agents = "v0.5.0"
+ct_conventions = "v0.13.0"
+ctactions = "dc60661"
+
+[facts]
+expected_version = "0.9.7"
+breaking = false
+feature = true
+rel4 = true
+rel7 = 10
+jump = "none"
+labels = ["run breakage", "run ci github-runner", "run ci kkt-runner", "run documentation", "documentation push preview"]
+
+[[review]]
+id = "pr-428"
+what = "#428 [AUTO] JuliaFormatter.jl run — touches ext, src; not cited in the changelog since `v0.9.6`"
+verdict = "not-user-facing"
+note = "JuliaFormatter run: line breaks and `return throw(...)` in `ext/` and `src/`, no change of behaviour or of the public API."
+
+[[review]]
+id = "wording-98b48757"
+what = "under `### 🐛 Fixed`, “no longer”: **`@init` raises typed errors only** (`EXC1`). A time variable that is not the time name of the problem (`u(s) := s` when the time is `t`) is a `CTBase.Incorrec…"
+verdict = "covered"
+note = "Typed exceptions in `@init` (`EXC1`): the wrong time variable is a `CTBase.IncorrectArgument` instead of an `ErrorException`. Not breaking, as for the typed errors of the ExaModels extension in 0.9.6; the non-breaking note of `BREAKING.md` says it and gives the migration (catch `CTBase.CTException`)."
+
+[[review]]
+id = "wording-0a1c49f5"
+what = "under `### 🐛 Fixed`, “no longer”: `ParsingError` no longer renders a stray blank `│` line after the error header: `__throw` stores the message as `Line n: …`, without a leading newline ([#432](h…"
+verdict = "covered"
+note = "Cosmetic: `ParsingError` no longer renders a stray blank line; only the display of the message changes (#432). Not breaking."
