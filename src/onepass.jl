@@ -89,7 +89,7 @@ The optional `suggestion` keyword says how to fix the error; it is stored in the
 """
 function __throw(mess, n, line; suggestion=nothing)
     e_pref = ERR
-    info = string("\nLine ", n, ": ", line, "\n", mess)
+    info = string("Line ", n, ": ", line, "\n", mess)
     isnothing(suggestion) && return :(throw($e_pref.ParsingError($info)))
     return :(throw($e_pref.ParsingError($info; suggestion=$suggestion)))
 end
