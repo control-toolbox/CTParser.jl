@@ -1,18 +1,47 @@
 """
-Key of an `@init` specification: the name on the left-hand side (`x`, `x₁`, `u`), or the
-name and the index of an indexed left-hand side (`(:x, 1)` for `x[1]`, `(:x, 1:2)` for
-`x[1:2]`). An indexed key is resolved to component names when the generated code runs,
-since only the model knows them.
+Key of an `@init` specification.
+
+It is either the name written on the left-hand side (`x`, `x₁`, `u`, `tf`), or, for an
+indexed left-hand side, the pair `(name, index)`: `(:x, 1)` for `x[1]`, `(:x, 1:2)` for
+`x[1:2]`. A name is passed to `CTModels` as it is. An indexed key is resolved to component
+names when the generated code runs, with [`__init_component_keys`](@ref), since only the
+model knows them: with `x = (r, v) ∈ R², state`, `x[1]` is `r`.
+
+See also: [`__init_key`](@ref), [`__init_namedtuple`](@ref)
 """
 const InitKey = Union{Symbol,Tuple{Symbol,Union{Int,UnitRange{Int}}}}
 
 """
 $(TYPEDSIGNATURES)
 
-Return the index written in an indexed `@init` left-hand side, after alias substitution:
-an `Int` for an integer literal, a `UnitRange{Int}` for a range `a:b` of integer literals
-with `a ≤ b`, and `nothing` for any other form (`end`, a step range, a name that is not an
-alias, an empty range).
+Read the index of an indexed `@init` left-hand side, after alias substitution.
+
+Only literal indices are accepted, because the index is read when `@init` expands: an
+alias such as `i = 2` is substituted before, but a value known only at run time is not.
+
+# Arguments
+
+- `i`: the index expression, `2` in `x[2]` or `:(1:2)` in `x[1:2]`.
+
+# Returns
+
+- `Int`: for an integer literal.
+- `UnitRange{Int}`: for a range `a:b` of integer literals with `a ≤ b`.
+- `Nothing`: for any other form: `end`, a step range `a:s:b`, an empty range, a name
+  that is not an alias, a non-integer literal.
+
+# Example
+
+```julia-repl
+julia> CTParser.__init_index(2)
+2
+
+julia> CTParser.__init_index(:(1:3))
+1:3
+
+julia> CTParser.__init_index(:end) === nothing
+true
+```
 """
 function __init_index(i)
     i isa Integer && return Int(i)
@@ -26,9 +55,33 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Return the key of an `@init` left-hand side (see [`InitKey`](@ref)): the name itself for a
-`Symbol`, `(name, index)` for `name[i]` or `name[a:b]`. Any other form is an error, turned
-into a `ParsingError` by `@init`.
+Return the [`InitKey`](@ref) of an `@init` left-hand side.
+
+# Arguments
+
+- `lhs`: the left-hand side before `:=` or `(arg) :=`, after alias substitution.
+
+# Returns
+
+- `Symbol`: the name itself, when `lhs` is a `Symbol`.
+- `Tuple{Symbol,Union{Int,UnitRange{Int}}}`: `(name, index)` for `name[i]` or
+  `name[a:b]`, with the index read by [`__init_index`](@ref).
+
+# Throws
+
+- `ErrorException`: for an unsupported index (`x[end]`, `x[1:2:3]`, `x[i]` with `i` not an
+  alias) or any other left-hand side (`x[1, 2]`, `x[1][2]`, `(q + v)`). `@init` turns it
+  into a `CTBase.ParsingError` that carries the line of the block.
+
+# Example
+
+```julia-repl
+julia> CTParser.__init_key(:x₁)
+:x₁
+
+julia> CTParser.__init_key(:(x[1:2]))
+(:x, 1:2)
+```
 """
 function __init_key(lhs)::InitKey
     lhs isa Symbol && return lhs
@@ -47,7 +100,17 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Format an `@init` key as it is written in the block: `x`, `x[1]` or `x[1:2]`.
+Format an [`InitKey`](@ref) as it is written in the `@init` block.
+
+Used in the log string (`log = true`) and in error messages.
+
+# Arguments
+
+- `key`: a name, or a `(name, index)` pair.
+
+# Returns
+
+- `String`: `"x"`, `"x[1]"` or `"x[1:2]"`.
 """
 __init_key_string(key::Symbol) = string(key)
 __init_key_string(key::Tuple) = string(key[1], "[", key[2], "]")
@@ -55,18 +118,35 @@ __init_key_string(key::Tuple) = string(key[1], "[", key[2], "]")
 """
 $(TYPEDSIGNATURES)
 
-Resolve the indexed `@init` key `name[idx]` to the component names of `ocp`, when the
-generated code runs. `name` must be the name of the state, the control or the variable,
-and `idx` an index or a range within its dimension. For a one-dimensional component, the
-only component name is the name itself, so `x[1]` resolves to the block key `x`.
+Resolve the indexed `@init` key `name[idx]` to component names of `ocp`.
 
-This is the function that maps a (name, index) pair to components; it is meant to be
-shared with `@def` once both macros resolve names through the same table (#289).
+It is called by the code `@init` generates, when it runs, because the component names are
+stored in the model and `@init` only receives the symbol `ocp`. `name` must be the name of
+the state, the control or the variable. For a one-dimensional component, the only
+component name is the name itself, so `x[1]` on a scalar state resolves to the block key
+`x`, as `x[1]` is an alias of `x` in `@def`.
+
+This function maps a (name, index) pair to components. It is meant to be shared with
+`@def` once both macros resolve names through the same symbol table
+([#289](https://github.com/control-toolbox/CTParser.jl/issues/289)).
+
+# Arguments
+
+- `ocp`: the optimal control problem, built with `@def`.
+- `name::Symbol`: the name before the brackets, `x` in `x[1]`.
+- `idx::Union{Int,UnitRange{Int}}`: the index or the range.
+
+# Returns
+
+- `Vector{Symbol}`: the component names, one per index: `[:x₁]` for `x[1]`, `[:r, :v]` for
+  `x[1:2]` with `x = (r, v) ∈ R², state`.
 
 # Throws
 
-- `CTBase.IncorrectArgument`: `name` is not the state, control or variable name of `ocp`,
-  or `idx` is out of range.
+- `CTBase.IncorrectArgument`: `name` is not the state, control or variable name of `ocp`
+  (a component label such as `x₁` cannot be indexed), or `idx` is not within the dimension.
+
+See also: [`__init_namedtuple`](@ref)
 """
 function __init_component_keys(ocp, name::Symbol, idx::Union{Int,UnitRange{Int}})
     pref = FUN
@@ -106,9 +186,23 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Split the value of an `@init` specification on a range of `n` components into one value
-per component: `t -> f(t)[k]` for a function of time, `c[k]` for a constant. A time grid
-`(T, X)` on a range is not supported.
+Split the value of an `@init` specification on a range of components, one value per component.
+
+A function of time `f` gives `t -> f(t)[k]`, which evaluates `f` once per component; a
+constant `c` gives `c[k]`. A time grid `(T, X)` on a range is not supported: the layout of
+`X` (matrix or vector of vectors, by rows or by columns) would have to be guessed.
+
+# Arguments
+
+- `val`: the value of the specification, as computed by the generated code.
+- `n::Int`: the length of the range.
+- `temporal::Bool`: whether the specification is written `lhs(arg) := rhs`; a temporal
+  value that is not a function is a time grid.
+- `key`: the [`InitKey`](@ref), for error messages.
+
+# Returns
+
+- `Vector{Any}`: the `n` values.
 
 # Throws
 
@@ -145,15 +239,31 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Build the `NamedTuple` passed to `build_initial_guess` from the `@init` specifications,
-when at least one key is indexed. Each entry is `(key, value, temporal)`; indexed keys are
-resolved with [`__init_component_keys`](@ref) and range values split with
-[`__init_split`](@ref).
+Build the `NamedTuple` passed to `build_initial_guess` when an `@init` block has an indexed key.
+
+Without an indexed key, `@init` writes the `NamedTuple` when it expands. With one, the
+keys are only known when the generated code runs: names are kept, indexed keys are resolved
+with [`__init_component_keys`](@ref), and range values are split with
+[`__init_split`](@ref). Two specifications that resolve to the same component, such as
+`x[1]` and `x₁`, are rejected here, since `@init` cannot see that they are the same.
+Mixing a component with its whole block (`x[1]` and `x`) is rejected by `CTModels`.
+
+# Arguments
+
+- `ocp`: the optimal control problem, built with `@def`.
+- `entries...`: one `(key, value, temporal)` tuple per specification, in the order of the
+  block, where `key` is an [`InitKey`](@ref) and `temporal` says whether the
+  specification is written `lhs(arg) := rhs`.
+
+# Returns
+
+- `NamedTuple`: one field per component or block name, in the order of the block.
 
 # Throws
 
-- `CTBase.IncorrectArgument`: two specifications initialise the same component, for
-  instance `x[1]` and `x₁`.
+- `CTBase.IncorrectArgument`: two specifications initialise the same component, or an
+  indexed key cannot be resolved or split (see [`__init_component_keys`](@ref) and
+  [`__init_split`](@ref)).
 """
 function __init_namedtuple(ocp, entries...)
     keys = Symbol[]
@@ -323,12 +433,12 @@ specification, used when `log = true` is passed to `@init`.
 
 # Arguments
 
-- `key::Symbol`: component name (e.g. `:u`, `:x`).
+- `key`: the [`InitKey`](@ref): a name (`:u`, `:x`) or a `(name, index)` pair.
 - `spec::Tuple`: specification tuple.
 
 # Returns
 
-- `String`: formatted string like `"u = t -> sin(t)"` or `"x = 1.0"`.
+- `String`: formatted string like `"u = t -> sin(t)"`, `"x = 1.0"` or `"x[1] = t -> t"`.
 """
 function __log_spec(key, spec)
     kind = spec[1]
@@ -375,6 +485,12 @@ The function walks through the expression `ex` and splits it into
   `lhs(arg) := rhs`, which are converted into structured specification
   tuples after alias and cross-spec expansion.
 
+The left-hand side of a specification is a name (`x`, `x₁`, `tf`) or an indexed name
+(`x[1]`, `x[1:2]`), read by [`__init_key`](@ref). A left-hand side written twice (same
+key, whatever the form `:=` or `(arg) :=`) is rejected here. Two different keys that name
+the same component (`x[1]` and `x₁`) can only be detected when the generated code runs,
+by [`__init_namedtuple`](@ref).
+
 For expressions of the form `lhs(arg) := rhs`, this function uses `has(rhs, arg)`
 to determine whether `arg` appears in the right-hand side. This information
 is stored in the specification tuple and used later to generate appropriate
@@ -394,8 +510,11 @@ All combinations are supported:
 - temporal → temporal: `q(t) := sin(t); v(t) := 1.0 + q(t)`
 - constant → temporal: `c := 0.1; v(t) := c + sin(t)`
 - constant → constant: `a := 1.0; b := a + 2.0`
+- indexed: `x[1](t) := sin(t); x[2](t) := 1 + x[1](t)`
 
-Order matters: a spec can only reference specs that appear before it.
+Order matters: a spec can only reference specs that appear before it. The substitution is
+syntactic: a reference is replaced only if it is written as the earlier left-hand side,
+so `x[1](t)` does not refer to an earlier `x₁(t) := …`.
 
 # Arguments
 
@@ -405,11 +524,16 @@ Order matters: a spec can only reference specs that appear before it.
 
 # Returns
 
-- `keys::Vector{Symbol}`: names of the components being initialised
-  (e.g. `:q`, `:v`, `:u`, `:tf`).
+- `keys::Vector{InitKey}`: keys of the specifications, in the order of the block: names
+  (e.g. `:q`, `:v`, `:u`, `:tf`) or `(name, index)` pairs (see [`InitKey`](@ref)).
 - `specs::Vector{Tuple}`: specification tuples, either `(:constant, rhs)`
   for constant values or `(:temporal, arg, rhs, arg_in_rhs)` for temporal
   specifications where `arg_in_rhs` indicates whether `arg` appears in `rhs`.
+
+# Throws
+
+- `ErrorException`: for an unrecognised statement, an unsupported left-hand side or index,
+  or a left-hand side written twice. `@init` turns it into a `CTBase.ParsingError`.
 """
 function _collect_init_specs(ex, lnum::Int, line_str::String)
     aliases = OrderedCollections.OrderedDict{Union{Symbol,Expr},Any}()
@@ -511,6 +635,11 @@ an appropriate `NamedTuple` expression and constructs the call to
 `build_initial_guess` / `validate_initial_guess` on `CTModels` (the module
 is interpolated into the generated code — see `FUN`).
 
+The `NamedTuple` is written at expansion time when every key is a name. When a key is
+indexed (`x[1]`), the generated code calls [`__init_namedtuple`](@ref) instead, which
+resolves the keys against the model when it runs. Blocks without an indexed key therefore
+generate the same code as before indexed keys existed.
+
 It also produces a compact string representation of the specification,
 used for optional logging when `log = true` is requested at the
 macro level.
@@ -603,6 +732,21 @@ a = 1.0           # ordinary Julia alias (not part of the initial guess)
 v(t) := a         # time-dependent function using the alias above
 ```
 
+The left-hand side is the name of a block (`x`, `u`, the variable), the label of a
+component (`x₁`, or `q` with `x = (q, v) ∈ R², state`), or, as in `@def`, an indexed
+block: `x[1](t) := …`, `x[2] := …`, `x[1](T) := …`, `x[1:2](t) := …`, `x[1:2] := …`. The
+index is an integer literal or a range `a:b` of integer literals, after alias
+substitution. An indexed left-hand side is resolved to component names when the
+generated code runs, since only the model knows them. A range is split per component;
+a time grid on a range is not supported.
+
+A specification can refer to an earlier one in its right-hand side, written as the
+earlier left-hand side: `x[1](t)` refers to `x[1](t) := …`, not to `x₁(t) := …`.
+
+A left-hand side written twice is a `CTBase.ParsingError` at expansion time; two
+left-hand sides naming the same component (`x[1]` and `x₁`), an out-of-range index or an
+unknown name are a `CTBase.IncorrectArgument` when the generated code runs.
+
 The macro itself only rewrites this DSL into a `NamedTuple`-based
 representation. All dimensional checks, interpretation of aliases and
 construction of the concrete initial guess object are delegated to
@@ -630,6 +774,18 @@ When `log = true`, the macro additionally prints a human-readable
 
 - `AbstractInitialGuess`: initial guess
   object produced by `CTModels`.
+
+# Throws
+
+- `CTBase.ParsingError`: at expansion time, for an unrecognised statement, an unsupported
+  left-hand side or index, a left-hand side written twice, or a trailing argument other
+  than `log = …`.
+- `CTBase.IncorrectArgument`: when the generated code runs, for an indexed left-hand side
+  that cannot be resolved (unknown name, index out of range, time grid on a range,
+  constant of the wrong length), for two specifications of the same component, and for
+  any inconsistency `CTModels` detects (dimension, block mixed with components).
+
+See the developer page "The `@init` macro" for the design.
 
 # Example
 

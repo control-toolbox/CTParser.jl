@@ -100,9 +100,11 @@ block can mix:
 - **time-dependent functions**, e.g. `u(t) := t` or `x(t) := [sin(t), 1]`;
 - **time grids**, e.g. `x(T) := X` where `T` is a vector of times and
   `X` samples along the trajectory;
-- **constants and aliases**, e.g. `a = 1.0; v(t) := a` or `tf := 1.0`.
+- **constants and aliases**, e.g. `a = 1.0; v(t) := a` or `tf := 1.0`;
+- **indexed components**, as in `@def`, e.g. `x[1](t) := t` or `x[1:2] := [0, 1]`.
 
 `@init` itself only rewrites this DSL into a `NamedTuple` of symbolic
 specifications. The actual construction and validation of the initial
 guess object is delegated to `CTModels`, via
-`build_initial_guess` et `validate_initial_guess`.
+`build_initial_guess` and `validate_initial_guess`. The design is described in
+[The `@init` macro](syntax/init.md).
