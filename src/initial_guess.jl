@@ -55,6 +55,143 @@ __init_key_string(key::Tuple) = string(key[1], "[", key[2], "]")
 """
 $(TYPEDSIGNATURES)
 
+Resolve the indexed `@init` key `name[idx]` to the component names of `ocp`, when the
+generated code runs. `name` must be the name of the state, the control or the variable,
+and `idx` an index or a range within its dimension. For a one-dimensional component, the
+only component name is the name itself, so `x[1]` resolves to the block key `x`.
+
+This is the function that maps a (name, index) pair to components; it is meant to be
+shared with `@def` once both macros resolve names through the same table (#289).
+
+# Throws
+
+- `CTBase.IncorrectArgument`: `name` is not the state, control or variable name of `ocp`,
+  or `idx` is out of range.
+"""
+function __init_component_keys(ocp, name::Symbol, idx::Union{Int,UnitRange{Int}})
+    pref = FUN
+    blocks = (
+        (pref.state_name(ocp), pref.state_components(ocp)),
+        (pref.control_name(ocp), pref.control_components(ocp)),
+        (pref.variable_name(ocp), pref.variable_components(ocp)),
+    )
+    for (bname, comps) in blocks
+        (isempty(comps) || Symbol(bname) != name) && continue
+        n = length(comps)
+        if !(first(idx) ≥ 1 && last(idx) ≤ n)
+            throw(
+                ERR.IncorrectArgument(
+                    "Index out of range in @init: $name[$idx]";
+                    got="index $idx",
+                    expected="an index or a range within 1:$n",
+                    suggestion="$name has dimension $n",
+                    context="@init indexed left-hand side",
+                ),
+            )
+        end
+        return Symbol.(comps[idx isa Int ? (idx:idx) : idx])
+    end
+    names = [String(b[1]) for b in blocks if !isempty(b[2])]
+    throw(
+        ERR.IncorrectArgument(
+            "Unknown name in @init: $name[$idx]";
+            got=String(name),
+            expected="one of " * join(names, ", "),
+            suggestion="Index the state, the control or the variable by its name, or use a component label",
+            context="@init indexed left-hand side",
+        ),
+    )
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Split the value of an `@init` specification on a range of `n` components into one value
+per component: `t -> f(t)[k]` for a function of time, `c[k]` for a constant. A time grid
+`(T, X)` on a range is not supported.
+
+# Throws
+
+- `CTBase.IncorrectArgument`: the value is a time grid, or a constant whose length is not `n`.
+"""
+function __init_split(val, n::Int, temporal::Bool, key)
+    lhs = __init_key_string(key)
+    if val isa Function
+        return Any[t -> val(t)[k] for k in 1:n]
+    elseif temporal
+        throw(
+            ERR.IncorrectArgument(
+                "Time grid on a range of components in @init: $lhs";
+                got="$lhs(T) := data",
+                expected="a function of time or a constant on a range of components",
+                suggestion="Give one line per component ($(key[1])[i](T) := ...), or initialise the whole block ($(key[1])(T) := ...)",
+                context="@init indexed left-hand side",
+            ),
+        )
+    elseif length(val) != n
+        throw(
+            ERR.IncorrectArgument(
+                "Wrong number of values in @init: $lhs";
+                got="$(length(val)) value(s)",
+                expected="$n value(s)",
+                suggestion="Give one value per component of $lhs",
+                context="@init indexed left-hand side",
+            ),
+        )
+    end
+    return Any[val[k] for k in 1:n]
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Build the `NamedTuple` passed to `build_initial_guess` from the `@init` specifications,
+when at least one key is indexed. Each entry is `(key, value, temporal)`; indexed keys are
+resolved with [`__init_component_keys`](@ref) and range values split with
+[`__init_split`](@ref).
+
+# Throws
+
+- `CTBase.IncorrectArgument`: two specifications initialise the same component, for
+  instance `x[1]` and `x₁`.
+"""
+function __init_namedtuple(ocp, entries...)
+    keys = Symbol[]
+    vals = Any[]
+    sources = String[]
+    for (key, val, temporal) in entries
+        ks, vs = if key isa Symbol
+            [key], Any[val]
+        elseif key[2] isa Int
+            __init_component_keys(ocp, key[1], key[2]), Any[val]
+        else
+            __init_component_keys(ocp, key[1], key[2]),
+            __init_split(val, length(key[2]), temporal, key)
+        end
+        for (k, v) in zip(ks, vs)
+            j = findfirst(==(k), keys)
+            if !isnothing(j)
+                throw(
+                    ERR.IncorrectArgument(
+                        "Component initialised twice in @init: $k";
+                        got="both $(sources[j]) and $(__init_key_string(key))",
+                        expected="each component initialised once",
+                        suggestion="Remove one of the two specifications",
+                        context="@init indexed left-hand side",
+                    ),
+                )
+            end
+            push!(keys, k)
+            push!(vals, v)
+            push!(sources, __init_key_string(key))
+        end
+    end
+    return NamedTuple{Tuple(keys)}(Tuple(vals))
+end
+
+"""
+$(TYPEDSIGNATURES)
+
 Generate runtime code for a temporal specification `lhs(arg) := rhs`.
 
 This function produces the Julia expression that will be evaluated at runtime
@@ -396,11 +533,6 @@ function init_fun(ocp, e, lnum::Int, line_str::String)
     keys, specs = _collect_init_specs(e, lnum, line_str)
     pref = FUN
 
-    # Temporary guard (Phase A of #434): indexed keys are parsed but not generated yet
-    all(k -> k isa Symbol, keys) || error(
-        "Indexed left-hand sides in @init are not supported yet: use the component labels (x₁(t) := ...).",
-    )
-
     # If there is no init specification, delegate to build_initial_guess/validate_initial_guess
     if isempty(keys)
         build_call = :($pref.build_initial_guess($ocp, ()))
@@ -420,11 +552,20 @@ function init_fun(ocp, e, lnum::Int, line_str::String)
         push!(body_stmts, code)
     end
 
-    # Build the NamedTuple with the generated value symbols
-    key_nodes = [QuoteNode(k) for k in keys]
-    keys_tuple = Expr(:tuple, key_nodes...)
-    vals_tuple = Expr(:tuple, val_syms...)
-    nt_expr = :(NamedTuple{$keys_tuple}($vals_tuple))
+    # Build the NamedTuple with the generated value symbols. Without indexed keys, the keys
+    # are known at expansion time; otherwise they are resolved against the model at run time.
+    nt_expr = if all(k -> k isa Symbol, keys)
+        key_nodes = [QuoteNode(k) for k in keys]
+        keys_tuple = Expr(:tuple, key_nodes...)
+        vals_tuple = Expr(:tuple, val_syms...)
+        :(NamedTuple{$keys_tuple}($vals_tuple))
+    else
+        entries = [
+            Expr(:tuple, k isa Symbol ? QuoteNode(k) : k, v, s[1] == :temporal) for
+            (k, v, s) in zip(keys, val_syms, specs)
+        ]
+        :($__init_namedtuple($ocp, $(entries...)))
+    end
 
     build_call = :($pref.build_initial_guess($ocp, $nt_expr))
     validate_call = :($pref.validate_initial_guess($ocp, $build_call))
