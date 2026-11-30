@@ -37,6 +37,7 @@ makedocs(;
             "Dimensions" => "syntax/dimensions.md",
             "Trace mode" => "syntax/trace.md",
             "State and control in time" => "syntax/time.md",
+            "Initial guess: @init" => "syntax/init.md",
         ],
         "API Reference" => [
             CTBase.automatic_reference_documentation(;

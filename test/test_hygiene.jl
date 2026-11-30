@@ -38,6 +38,16 @@ module Bare
         u(t) := t
     end
 
+    # Indexed left-hand sides go through the run-time path, which calls CTParser helpers
+    # interpolated as function objects (#434)
+    const ig_indexed = @init ocp begin
+        x[1](t) := t
+        x[2] := 0.0
+    end
+    broken_indexed(ocp) = @init ocp begin
+        x[3] := 0.0
+    end
+
     # @def_exa skips the :fun build, so a block without dynamics yields the :exa
     # builder itself; its dyn_check emits ERR.ParsingError when called.
     const build_nodyn = @def_exa begin
@@ -76,6 +86,10 @@ module Shadowed
         u(t) := 0.0
     end
 
+    const ig_indexed = @init ocp begin
+        x[1](t) := t
+    end
+
     # Same as Bare.broken_init: the expansion-time ParsingError must resolve CTBase
     # by object, not through the junk binding above.
     broken_init(ocp) = @init ocp begin
@@ -94,6 +108,8 @@ function test_hygiene()
 
         # --- @init in the same bare module ---
         Test.@test Bare.ig isa CTModels.AbstractInitialGuess
+        Test.@test Bare.ig_indexed isa CTModels.AbstractInitialGuess
+        Test.@test_throws CTBase.IncorrectArgument Bare.broken_indexed(Bare.ocp)
 
         # --- :exa builder stored on the model emits ExaModels.* calls ---
         exa, getter = CTModels.get_build_examodel(Bare.ocp)(; grid_size=10)
@@ -110,6 +126,7 @@ function test_hygiene()
         Test.@test Shadowed.ocp isa CTModels.Model
         Test.@test CTModels.initial_time(Shadowed.ocp) == 0
         Test.@test Shadowed.ig isa CTModels.AbstractInitialGuess
+        Test.@test Shadowed.ig_indexed isa CTModels.AbstractInitialGuess
         exa2, getter2 = CTModels.get_build_examodel(Shadowed.ocp)(; grid_size=5)
         Test.@test exa2 isa ExaModels.ExaModel
         Test.@test_throws CTBase.IncorrectArgument getter2(nothing; val=:bogus)

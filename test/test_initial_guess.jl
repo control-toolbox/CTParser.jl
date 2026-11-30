@@ -529,6 +529,254 @@ function test_initial_guess() # debug
     end
 
     # ============================================================================
+    # Indexed left-hand sides (#434): parsing
+    # ============================================================================
+
+    @testset "indexed lhs: collected keys" begin
+        collect_keys(ex) = first(CTParser._collect_init_specs(ex, 0, ""))
+
+        @test collect_keys(:(x[1](t) := -1 + t)) == [(:x, 1)]
+        @test collect_keys(:(x[2] := 0.5)) == [(:x, 2)]
+        @test collect_keys(:(x[1](T) := X1)) == [(:x, 1)]
+        @test collect_keys(:(x[1:2](t) := [t, 1 - t])) == [(:x, 1:2)]
+        @test collect_keys(:(w[2] := 1.5)) == [(:w, 2)]
+
+        # aliases are substituted before the index is read
+        ex = quote
+            i = 2
+            r = 1:2
+            x[i](t) := t
+            u[r] := [0.0, 1.0]
+        end
+        @test collect_keys(ex) == [(:x, 2), (:u, 1:2)]
+
+        # symbols and indexed keys side by side
+        ex = quote
+            x[1](t) := t
+            u(t) := 0.0
+        end
+        @test collect_keys(ex) == [(:x, 1), :u]
+    end
+
+    @testset "indexed lhs: cross-spec references are syntactic" begin
+        ex = quote
+            x[1](t) := sin(t)
+            x[2](t) := 1 + x[1](t)
+            c := 2.0
+            u[1] := c
+        end
+        _, specs = CTParser._collect_init_specs(ex, 0, "")
+        @test specs[2][3] == :(1 + sin(t))
+        @test specs[4][2] == 2.0
+
+        # x₁(t) and x[1](t) are not identified at expansion time
+        ex = quote
+            x₁(t) := sin(t)
+            x[2](t) := 1 + x[1](t)
+        end
+        _, specs = CTParser._collect_init_specs(ex, 0, "")
+        @test specs[2][3] == :(1 + x[1](t))
+    end
+
+    @testset "indexed lhs: log string" begin
+        @test CTParser.__log_spec((:x, 1), (:constant, 0.5)) == "x[1] = 0.5"
+        @test CTParser.__log_spec((:x, 1:2), (:temporal, :t, :t, true)) == "x[1:2] = t -> t"
+    end
+
+    @testset "indexed lhs: unsupported indices" begin
+        for ex in (
+            :(x[i](t) := t),         # not an alias
+            :(x[end](t) := t),
+            :(x[1:2:3](t) := t),
+            :(x[2:1] := 0.0),        # empty range
+            :(x[1, 2] := 0.0),
+            :(x[1.0] := 0.0),
+            :(x[1][2] := 0.0),
+        )
+            @test_throws CTBase.ParsingError CTParser._collect_init_specs(ex, 0, "")
+        end
+        # @init re-emits the ParsingError with the line of the block and its suggestion
+        err = try
+            @init ocp_fixed begin
+                x[end](t) := t
+            end
+        catch e
+            e
+        end
+        @test err isa CTBase.ParsingError
+        @test occursin("Unsupported index in @init", err.msg)
+        @test startswith(err.msg, "Line ")
+        @test occursin("integer literal", err.suggestion)
+    end
+
+    @testset "duplicate left-hand sides rejected at expansion time" begin
+        for ex in (
+            quote
+                x[1](t) := t
+                x[1] := 0.0
+            end,
+            quote
+                q(t) := t
+                q := 0.0
+            end,
+        )
+            @test_throws CTBase.ParsingError CTParser._collect_init_specs(ex, 0, "")
+        end
+        @test_throws CTBase.ParsingError Base.redirect_stdout(Base.devnull) do
+            @init ocp_fixed begin
+                q(t) := t
+                q(t) := 2t
+            end
+        end
+    end
+
+    # ============================================================================
+    # Indexed left-hand sides (#434): resolution and generated code
+    # ============================================================================
+
+    ocp_labels = @def begin
+        t ∈ [0, 1], time
+        x ∈ R², state
+        u ∈ R, control
+        x(0) == [-1, 0]
+        x(1) == [0, 0]
+        ẋ(t) == [x[2](t), u(t)]
+        0.5∫(u(t)^2) → min
+    end
+
+    @testset "indexed lhs: same initial guess as with labels (issue example)" begin
+        ig_idx = @init ocp_labels begin
+            x[1](t) := -1 + t
+            x[2] := 0.5
+        end
+        ig_lab = @init ocp_labels begin
+            x₁(t) := -1 + t
+            x₂ := 0.5
+        end
+        for τ in (0.0, 0.5, 1.0)
+            @test CTModels.state(ig_idx)(τ) ≈ CTModels.state(ig_lab)(τ)
+        end
+    end
+
+    @testset "indexed lhs: named components" begin
+        # x = (q, v): x[1] is q, x[2] is v
+        ig = @init ocp_fixed begin
+            x[1](t) := sin(t)
+            x[2](t) := 1 + x[1](t)
+        end
+        xfun = CTModels.state(ig)
+        for τ in (0.0, 0.5, 1.0)
+            @test xfun(τ) ≈ [sin(τ), 1 + sin(τ)]
+        end
+    end
+
+    @testset "indexed lhs: time grid on one component" begin
+        T = [0.0, 0.5, 1.0]
+        D = [0.0, 0.5, 1.0]
+        ig = @init ocp_fixed begin
+            x[1](T) := D
+        end
+        @test CTModels.state(ig)(0.5)[1] ≈ 0.5
+    end
+
+    @testset "indexed lhs: ranges" begin
+        ig = @init ocp_fixed begin
+            x[1:2](t) := [t, 2t]
+        end
+        @test CTModels.state(ig)(0.5) ≈ [0.5, 1.0]
+
+        ig = @init ocp_fixed begin
+            x[1:2] := [1.0, 2.0]
+        end
+        @test CTModels.state(ig)(0.5) ≈ [1.0, 2.0]
+
+        ig = @init ocp_fixed begin
+            k = 1:2
+            x[k](t) := [t, -t]
+        end
+        @test CTModels.state(ig)(1.0) ≈ [1.0, -1.0]
+    end
+
+    @testset "indexed lhs: variable and one-dimensional components" begin
+        # w = (tf, a): w[2] is a; x and u are scalars, x[1] and u[1] are the blocks
+        ig = @init ocp_var2 begin
+            w[2] := 1.5
+            x[1](t) := t
+            u[1] := 0.2
+        end
+        @test CTModels.variable(ig)[2] ≈ 1.5
+        @test CTModels.state(ig)(0.5) ≈ 0.5
+        @test CTModels.control(ig)(0.5) ≈ 0.2
+
+        ig = @init ocp_var2 begin
+            w[1:2] := [2.0, 3.0]
+        end
+        @test CTModels.variable(ig) ≈ [2.0, 3.0]
+    end
+
+    @testset "indexed lhs: log string" begin
+        out = mktemp() do path, io
+            redirect_stdout(io) do
+                @init ocp_fixed begin
+                    x[1](t) := t
+                end log = true
+            end
+            close(io)
+            read(path, String)
+        end
+        @test occursin("x[1] = t -> t", out)
+    end
+
+    @testset "indexed lhs: run-time errors" begin
+        # out of range
+        @test_throws CTBase.IncorrectArgument @init ocp_fixed begin
+            x[3](t) := t
+        end
+        @test_throws CTBase.IncorrectArgument @init ocp_fixed begin
+            x[2:3] := [0.0, 0.0]
+        end
+
+        # not the state, control or variable name (q is a label)
+        @test_throws CTBase.IncorrectArgument @init ocp_fixed begin
+            q[1](t) := t
+        end
+
+        # same component written in two ways (relational: PreconditionError, EXC1)
+        err = try
+            @init ocp_fixed begin
+                x[1](t) := t
+                q(t) := t
+            end
+        catch e
+            e
+        end
+        @test err isa CTBase.PreconditionError
+        @test occursin("x[1] and q", err.reason)
+        @test_throws CTBase.PreconditionError @init ocp_fixed begin
+            x[1:2](t) := [t, t]
+            x[2] := 0.0
+        end
+
+        # indexed component together with the whole block (detected by CTModels)
+        @test_throws CTBase.IncorrectArgument @init ocp_fixed begin
+            x(t) := [t, t]
+            x[1] := 0.0
+        end
+
+        # time grid on a range
+        T = [0.0, 1.0]
+        X = [0.0 0.0; 1.0 1.0]
+        @test_throws CTBase.PreconditionError @init ocp_fixed begin
+            x[1:2](T) := X
+        end
+
+        # constant of the wrong length on a range
+        @test_throws CTBase.IncorrectArgument @init ocp_fixed begin
+            x[1:2] := [1.0]
+        end
+    end
+
+    # ============================================================================
     # Tests for custom time names (time_name != "t")
     # ============================================================================
 
@@ -572,7 +820,7 @@ function test_initial_guess() # debug
         @test x0[2] ≈ 1.0
 
         # Test 3: Invalid - using t instead of s should fail
-        @test_throws ErrorException Base.redirect_stdout(Base.devnull) do
+        @test_throws CTBase.IncorrectArgument Base.redirect_stdout(Base.devnull) do
             @init ocp_s begin
                 u(t) := t
             end
@@ -649,7 +897,7 @@ function test_initial_guess() # debug
         CTModels.validate_initial_guess(ocp_tau, ig3)
 
         # Error: wrong time variable name
-        @test_throws ErrorException Base.redirect_stdout(Base.devnull) do
+        @test_throws CTBase.IncorrectArgument Base.redirect_stdout(Base.devnull) do
             @init ocp_tau begin
                 u(t) := t
             end
@@ -677,12 +925,11 @@ function test_initial_guess() # debug
             err = e
         end
 
-        @test err isa ErrorException
-        err_msg = sprint(showerror, err)
-        @test occursin("Incorrect time variable", err_msg)
-        @test occursin(":t", err_msg)
-        @test occursin("\"s\"", err_msg)
-        @test occursin(":s", err_msg)
+        @test err isa CTBase.IncorrectArgument
+        @test occursin("Incorrect time variable", err.msg)
+        @test err.got == "t"
+        @test startswith(err.expected, "s")
+        @test occursin("Use s instead of t", err.suggestion)
     end
 
     @testset "time-dependent alias (phi = 2pi * t)" begin
