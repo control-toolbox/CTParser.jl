@@ -529,6 +529,101 @@ function test_initial_guess() # debug
     end
 
     # ============================================================================
+    # Indexed left-hand sides (#434): parsing
+    # ============================================================================
+
+    @testset "indexed lhs: collected keys" begin
+        collect_keys(ex) = first(CTParser._collect_init_specs(ex, 0, ""))
+
+        @test collect_keys(:(x[1](t) := -1 + t)) == [(:x, 1)]
+        @test collect_keys(:(x[2] := 0.5)) == [(:x, 2)]
+        @test collect_keys(:(x[1](T) := X1)) == [(:x, 1)]
+        @test collect_keys(:(x[1:2](t) := [t, 1 - t])) == [(:x, 1:2)]
+        @test collect_keys(:(w[2] := 1.5)) == [(:w, 2)]
+
+        # aliases are substituted before the index is read
+        ex = quote
+            i = 2
+            r = 1:2
+            x[i](t) := t
+            u[r] := [0.0, 1.0]
+        end
+        @test collect_keys(ex) == [(:x, 2), (:u, 1:2)]
+
+        # symbols and indexed keys side by side
+        ex = quote
+            x[1](t) := t
+            u(t) := 0.0
+        end
+        @test collect_keys(ex) == [(:x, 1), :u]
+    end
+
+    @testset "indexed lhs: cross-spec references are syntactic" begin
+        ex = quote
+            x[1](t) := sin(t)
+            x[2](t) := 1 + x[1](t)
+            c := 2.0
+            u[1] := c
+        end
+        _, specs = CTParser._collect_init_specs(ex, 0, "")
+        @test specs[2][3] == :(1 + sin(t))
+        @test specs[4][2] == 2.0
+
+        # x₁(t) and x[1](t) are not identified at expansion time
+        ex = quote
+            x₁(t) := sin(t)
+            x[2](t) := 1 + x[1](t)
+        end
+        _, specs = CTParser._collect_init_specs(ex, 0, "")
+        @test specs[2][3] == :(1 + x[1](t))
+    end
+
+    @testset "indexed lhs: log string" begin
+        @test CTParser.__log_spec((:x, 1), (:constant, 0.5)) == "x[1] = 0.5"
+        @test CTParser.__log_spec((:x, 1:2), (:temporal, :t, :t, true)) == "x[1:2] = t -> t"
+    end
+
+    @testset "indexed lhs: unsupported indices" begin
+        for ex in (
+            :(x[i](t) := t),         # not an alias
+            :(x[end](t) := t),
+            :(x[1:2:3](t) := t),
+            :(x[2:1] := 0.0),        # empty range
+            :(x[1, 2] := 0.0),
+            :(x[1.0] := 0.0),
+            :(x[1][2] := 0.0),
+        )
+            @test_throws ErrorException CTParser._collect_init_specs(ex, 0, "")
+        end
+        @test_throws CTBase.ParsingError Base.redirect_stdout(Base.devnull) do
+            @init ocp_fixed begin
+                x[end](t) := t
+            end
+        end
+    end
+
+    @testset "duplicate left-hand sides rejected at expansion time" begin
+        for ex in (
+            quote
+                x[1](t) := t
+                x[1] := 0.0
+            end,
+            quote
+                q(t) := t
+                q := 0.0
+            end,
+        )
+            @test_throws ErrorException CTParser._collect_init_specs(ex, 0, "")
+        end
+        @test_throws CTBase.ParsingError Base.redirect_stdout(Base.devnull) do
+            @init ocp_fixed begin
+                q(t) := t
+                q(t) := 2t
+            end
+        end
+    end
+
+    # ============================================================================
     # Tests for custom time names (time_name != "t")
     # ============================================================================
 

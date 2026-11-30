@@ -1,4 +1,58 @@
 """
+Key of an `@init` specification: the name on the left-hand side (`x`, `x₁`, `u`), or the
+name and the index of an indexed left-hand side (`(:x, 1)` for `x[1]`, `(:x, 1:2)` for
+`x[1:2]`). An indexed key is resolved to component names when the generated code runs,
+since only the model knows them.
+"""
+const InitKey = Union{Symbol,Tuple{Symbol,Union{Int,UnitRange{Int}}}}
+
+"""
+$(TYPEDSIGNATURES)
+
+Return the index written in an indexed `@init` left-hand side, after alias substitution:
+an `Int` for an integer literal, a `UnitRange{Int}` for a range `a:b` of integer literals
+with `a ≤ b`, and `nothing` for any other form (`end`, a step range, a name that is not an
+alias, an empty range).
+"""
+function __init_index(i)
+    i isa Integer && return Int(i)
+    if i isa Expr && i.head == :call && length(i.args) == 3 && i.args[1] == :(:)
+        a, b = i.args[2], i.args[3]
+        (a isa Integer && b isa Integer && a ≤ b) && return Int(a):Int(b)
+    end
+    return nothing
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Return the key of an `@init` left-hand side (see [`InitKey`](@ref)): the name itself for a
+`Symbol`, `(name, index)` for `name[i]` or `name[a:b]`. Any other form is an error, turned
+into a `ParsingError` by `@init`.
+"""
+function __init_key(lhs)::InitKey
+    lhs isa Symbol && return lhs
+    if lhs isa Expr && lhs.head == :ref && length(lhs.args) == 2 && lhs.args[1] isa Symbol
+        idx = __init_index(lhs.args[2])
+        isnothing(idx) && error(
+            "Unsupported index in @init: $lhs. The index must be an integer literal or a range a:b of integer literals (aliases are substituted first).",
+        )
+        return (lhs.args[1], idx)
+    end
+    return error(
+        "Unsupported left-hand side in @init: $lhs. Accepted forms: x, x[i] and x[i:j], followed by := or by (arg) :=.",
+    )
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Format an `@init` key as it is written in the block: `x`, `x[1]` or `x[1:2]`.
+"""
+__init_key_string(key::Symbol) = string(key)
+__init_key_string(key::Tuple) = string(key[1], "[", key[2], "]")
+
+"""
 $(TYPEDSIGNATURES)
 
 Generate runtime code for a temporal specification `lhs(arg) := rhs`.
@@ -148,7 +202,7 @@ function __log_spec(key, spec)
         else
             sprint(show, rhs)
         end
-        return string(key, " = ", rhs_str)
+        return string(__init_key_string(key), " = ", rhs_str)
     elseif kind == :temporal
         arg, rhs = spec[2], spec[3]
         rhs_clean = if rhs isa Expr
@@ -161,13 +215,13 @@ function __log_spec(key, spec)
         # If arg is not a Symbol (e.g., literal array after alias expansion),
         # format as grid specification
         if arg isa Symbol
-            return string(key, " = ", arg, " -> ", rhs_str)
+            return string(__init_key_string(key), " = ", arg, " -> ", rhs_str)
         else
             arg_str = sprint(Base.show_unquoted, arg)
-            return string(key, " = (", arg_str, ", ", rhs_str, ")")
+            return string(__init_key_string(key), " = (", arg_str, ", ", rhs_str, ")")
         end
     else
-        return string(key, " = ???")
+        return string(__init_key_string(key), " = ???")
     end
 end
 
@@ -223,8 +277,18 @@ Order matters: a spec can only reference specs that appear before it.
 function _collect_init_specs(ex, lnum::Int, line_str::String)
     aliases = OrderedCollections.OrderedDict{Union{Symbol,Expr},Any}()
     spec_subs = Tuple{Any,Any}[]   # substitution list: (pattern, rhs) for cross-spec references
-    keys = Symbol[]                # keys of the NamedTuple (q, v, x, u, tf, ...)
+    keys = InitKey[]               # keys of the NamedTuple (q, v, x, u, tf, ...) or indexed keys
     specs = Tuple[]                # specification tuples
+
+    # Same key written twice (x[1] twice, x(t) and x, ...): rejected at expansion time.
+    # Two keys naming the same component in different ways (x[1] and x₁) are only known
+    # to be the same when the generated code runs.
+    function push_key!(key, lhs)
+        key in keys && error(
+            "Duplicate left-hand side in @init: $lhs is initialised more than once. Remove one of the specifications.",
+        )
+        push!(keys, key)
+    end
 
     stmts = if ex isa Expr && ex.head == :block
         ex.args
@@ -252,7 +316,7 @@ function _collect_init_specs(ex, lnum::Int, line_str::String)
             # Forms q(arg) := rhs
             # After alias expansion, arg may be a Symbol or an Expr (literal grid)
             :($lhs($arg) := $rhs) => begin
-                lhs isa Symbol || error("Unsupported left-hand side in @init: $lhs")
+                key = __init_key(lhs)
 
                 # Apply cross-spec substitutions on rhs only (post-matching)
                 for (pattern, replacement) in spec_subs
@@ -264,7 +328,7 @@ function _collect_init_specs(ex, lnum::Int, line_str::String)
                 # has() will return false, which is correct for grid specifications
                 arg_in_rhs = (arg isa Symbol) && has(rhs, arg)
 
-                push!(keys, lhs)
+                push_key!(key, lhs)
                 push!(specs, (:temporal, arg, rhs, arg_in_rhs))
 
                 # Store for cross-spec substitution in subsequent specs
@@ -273,14 +337,14 @@ function _collect_init_specs(ex, lnum::Int, line_str::String)
 
             # Constant / variable form: lhs := rhs
             :($lhs := $rhs) => begin
-                lhs isa Symbol || error("Unsupported left-hand side in @init: $lhs")
+                key = __init_key(lhs)
 
                 # Apply cross-spec substitutions on rhs only (post-matching)
                 for (pattern, replacement) in spec_subs
                     rhs = subs(rhs, pattern, replacement)
                 end
 
-                push!(keys, lhs)
+                push_key!(key, lhs)
                 push!(specs, (:constant, rhs))
 
                 # Store for cross-spec substitution in subsequent specs
@@ -331,6 +395,11 @@ macro level.
 function init_fun(ocp, e, lnum::Int, line_str::String)
     keys, specs = _collect_init_specs(e, lnum, line_str)
     pref = FUN
+
+    # Temporary guard (Phase A of #434): indexed keys are parsed but not generated yet
+    all(k -> k isa Symbol, keys) || error(
+        "Indexed left-hand sides in @init are not supported yet: use the component labels (x₁(t) := ...).",
+    )
 
     # If there is no init specification, delegate to build_initial_guess/validate_initial_guess
     if isempty(keys)
