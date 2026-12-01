@@ -95,7 +95,7 @@ function __init_key(lhs)::InitKey
         )
         return (lhs.args[1], idx)
     end
-    throw(
+    return throw(
         ERR.ParsingError(
             "Unsupported left-hand side in @init: $lhs";
             suggestion="Accepted forms: x, x[i] and x[i:j], followed by := or by (arg) :=",
@@ -178,7 +178,7 @@ function __init_component_keys(ocp, name::Symbol, idx::Union{Int,UnitRange{Int}}
         return Symbol.(comps[idx isa Int ? (idx:idx) : idx])
     end
     names = [String(b[1]) for b in blocks if !isempty(b[2])]
-    throw(
+    return throw(
         ERR.IncorrectArgument(
             "Unknown name in @init: $name[$idx]";
             got=String(name),
@@ -551,7 +551,7 @@ function _collect_init_specs(ex, lnum::Int, line_str::String)
                 suggestion="Remove one of the specifications of $lhs",
             ),
         )
-        push!(keys, key)
+        return push!(keys, key)
     end
 
     stmts = if ex isa Expr && ex.head == :block

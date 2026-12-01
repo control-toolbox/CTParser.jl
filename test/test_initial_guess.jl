@@ -610,16 +610,13 @@ function test_initial_guess() # debug
     end
 
     @testset "duplicate left-hand sides rejected at expansion time" begin
-        for ex in (
-            quote
-                x[1](t) := t
-                x[1] := 0.0
-            end,
-            quote
-                q(t) := t
-                q := 0.0
-            end,
-        )
+        for ex in (quote
+            x[1](t) := t
+            x[1] := 0.0
+        end, quote
+            q(t) := t
+            q := 0.0
+        end)
             @test_throws CTBase.ParsingError CTParser._collect_init_specs(ex, 0, "")
         end
         @test_throws CTBase.ParsingError Base.redirect_stdout(Base.devnull) do
