@@ -9,7 +9,7 @@ kind = "stable"
 mode = "autonomous"
 requested_by = "ocots"
 reference = "0.9.6"
-base = "090738d8f97f4d5fbbf724f1aab7ea0ee1b9c433"
+base = "dca841064ab098e6ff0dbdd25f66783ffcba0dd8"
 
 [versions]
 ct_agents = "v0.5.0"
