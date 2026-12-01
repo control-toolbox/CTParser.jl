@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-01
+
 ### ✨ New Features
 
 - **Indexed left-hand sides in `@init`** ([#434](https://github.com/control-toolbox/CTParser.jl/issues/434)): `@init` accepts the indexed forms `@def` accepts, `x[1](t) := …`, `x[2] := …`, `x[1](T) := …`, `x[1:2](t) := …`, `x[1:2] := …`, for the state, the control and the variable (`w[2] := 1.5`). The index is an integer literal or a range `a:b` of integer literals, after alias substitution. An indexed left-hand side is resolved to component names when the generated code runs (with `x = (r, v) ∈ R², state`, `x[1]` is `r`); a range is split per component, and a time grid on a range is not supported (`CTBase.PreconditionError`). `x[1]` and `x₁` in the same block are reported as one component initialised twice (`CTBase.PreconditionError`); an unknown name or an index out of range is a `CTBase.IncorrectArgument`.
