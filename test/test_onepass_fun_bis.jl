@@ -1579,7 +1579,9 @@ function test_onepass_fun_bis()
             x(1) → min
         end
         @test startswith(name(single(CTModels.path_constraints_nl(o)[2])), "#path!##")
-        @test startswith(name(single(CTModels.boundary_constraints_nl(o)[2])), "#boundary!##")
+        @test startswith(
+            name(single(CTModels.boundary_constraints_nl(o)[2])), "#boundary!##"
+        )
         @test startswith(name(CTModels.mayer(o)), "#mayer##")
         o = @def begin
             t ∈ [0, 1], time
