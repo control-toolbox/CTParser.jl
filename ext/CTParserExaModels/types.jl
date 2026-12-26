@@ -60,6 +60,13 @@ const _VEC_PAIRS = [
     (AbstractVector{<:Real}, VecExaNode),
     (VecExaNode, AbstractVector{<:Real}),
 ]
+# For `dot`: GPUArrays 12.5 defines it on two views of GPU arrays, which a `Strided` vector of
+# nodes and an `AbstractVector{<:Real}` both meet, hence the CPU arrays of nodes there.
+const _DOT_PAIRS = [
+    (VecExaNode, VecExaNode),
+    (AbstractVector{<:Real}, CPUVecExaNode),
+    (CPUVecExaNode, AbstractVector{<:Real}),
+]
 const _MAT_PAIRS = [
     (MatExaNode, MatExaNode),
     (AbstractMatrix{<:Real}, MatExaNode),

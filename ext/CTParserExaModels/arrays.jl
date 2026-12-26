@@ -21,7 +21,7 @@ end
 
 # --- dot ---
 
-for (T1, T2) in _VEC_PAIRS
+for (T1, T2) in _DOT_PAIRS
     @eval function LinearAlgebra.dot(a::$T1, b::$T2)
         length(a) == length(b) ||
             _dimension_mismatch("dot", "lengths $(length(a)) and $(length(b))")

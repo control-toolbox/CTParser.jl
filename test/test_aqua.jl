@@ -18,6 +18,17 @@ const SHOWTIMING = isdefined(Main, :TestData) ? Main.TestData.SHOWTIMING : true
 
 include(joinpath(@__DIR__, "extension_piracies.jl"))
 
+# The pirated methods are listed by printed signature. ExaModels 0.15 prints its types in full
+# unless asked for the short form, the only one of ExaModels 0.12, in which the list is written.
+isdefined(ExaModels, :enable_short_type_printing) && ExaModels.enable_short_type_printing()
+
+# ExaModels 0.15 declares `_hdrpass_val` for two null nodes, so the extension does not.
+if pkgversion(ExaModels) >= v"0.15"
+    filter!(
+        p -> !occursin("_hdrpass_val", first(p)), EXTENSION_PIRACIES["CTParserExaModels"]
+    )
+end
+
 function test_aqua()
     Test.@testset "Aqua.jl" verbose = VERBOSE showtiming = SHOWTIMING begin
         Aqua.test_all(
