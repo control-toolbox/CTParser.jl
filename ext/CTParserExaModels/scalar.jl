@@ -171,11 +171,14 @@ end
 #
 # The value is forced, not a judgement call: both declared methods return `Val(0)`,
 # so the intersection must too. This is the "Possible fix" Julia itself prints.
-# Delete along with the rest of this file once upstream fixes it.
+# ExaModels 0.15 declares this method itself, hence the version check: a second definition
+# is an error at precompilation. Delete along with the rest of this file once upstream fixes it.
 # ----------------------------------------------------------------------------
 
-function ExaModels._hdrpass_val(
-    ::Type{<:ExaModels.SecondAdjointNull}, ::Type{<:ExaModels.SecondAdjointNull}
-)
-    return Val(0)
+@static if pkgversion(ExaModels) < v"0.15"
+    function ExaModels._hdrpass_val(
+        ::Type{<:ExaModels.SecondAdjointNull}, ::Type{<:ExaModels.SecondAdjointNull}
+    )
+        return Val(0)
+    end
 end
