@@ -28,9 +28,16 @@ const ExaNode = Union{
 }
 const VecExaNode = StridedVector{T} where {T<:ExaNode}
 const MatExaNode = StridedMatrix{T} where {T<:ExaNode}
-const CPUVecExaNode = Union{
-    Vector{<:ExaNode},SubArray{<:ExaNode,1,<:Array},Base.ReshapedArray{<:ExaNode,1,<:Array}
-}
+const DotVecExaNode = Union{
+    DenseVector{T},
+    Base.ReinterpretArray{T,1},
+    Base.ReshapedArray{T,1,<:StridedArray},
+    SubArray{
+        T,
+        1,
+        <:Union{Array,Base.ReinterpretArray,Base.ReshapedArray{<:Any,<:Any,<:StridedArray}},
+    },
+} where {T<:ExaNode}
 
 # A sparse numeric vector, or a column or slice view of one. `SparseVectorUnion` is not
 # public, but it is the exact type SparseArrays dispatches `dot` on, unchanged from Julia
@@ -67,10 +74,10 @@ function _sparse_sum(f, q, x)
     return s
 end
 
-function LinearAlgebra.dot(q::RealSparseVector, x::CPUVecExaNode)
+function LinearAlgebra.dot(q::RealSparseVector, x::DotVecExaNode)
     return _sparse_sum((v, xi) -> v * xi, q, x)
 end
-function LinearAlgebra.dot(x::CPUVecExaNode, q::RealSparseVector)
+function LinearAlgebra.dot(x::DotVecExaNode, q::RealSparseVector)
     return _sparse_sum((v, xi) -> xi * v, q, x)
 end
 

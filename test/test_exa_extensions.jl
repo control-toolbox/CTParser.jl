@@ -61,6 +61,36 @@ function test_exa_extensions()
             end
         end
 
+        Test.@testset "dot on nested views and reshapes of nodes" begin
+            Test.@test SPARSE.DotVecExaNode == MAIN.DotVecExaNode
+            x = variable_nodes(4)
+            M = reshape(x, 2, 2)
+            q = [2.0, 3.0]
+            A = [1.0 2.0; 3.0 4.0]
+            for v in (
+                x[1:2],
+                view(x, 1:2),
+                view(M, :, 1),
+                vec(view(M, :, 1:1)),
+                view(reshape(view(x, 1:4), 2, 2), :, 1),
+                view(vec(view(M, :, 1:2)), 1:2),
+            )
+                w = collect(v)
+                for f in (
+                    v -> LinearAlgebra.dot(q, v),
+                    v -> LinearAlgebra.dot(v, q),
+                    v -> q' * v,
+                    v -> v' * q,
+                    v -> LinearAlgebra.dot(SparseArrays.sparse(q), v),
+                    v -> LinearAlgebra.dot(v, SparseArrays.sparse(q)),
+                )
+                    Test.@test f(v) isa ExaModels.AbstractNode
+                    Test.@test string(f(v)) == string(f(w))
+                end
+                Test.@test length(v' * A) == 2
+            end
+        end
+
         # ------------------------------------------------------------------
         # Unit: sparse constants
         # ------------------------------------------------------------------

@@ -13,8 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ExaModels._hdrpass_val` that the extension adds for ExaModels 0.12 is declared by ExaModels 0.15
   itself, so it is now defined only before 0.15.
 - **GPUArrays 12.5**, which comes with these versions, defines `dot` on two views of GPU arrays, which
-  was ambiguous with the `dot` of a numeric vector and a vector of nodes. The latter now takes CPU
-  vectors of nodes only (vectors, views and reshapes of an `Array`), as `norm` already does.
+  was ambiguous with the `dot` of a numeric vector and a vector of nodes. The latter no
+  longer takes a view of a dense array other than an `Array`.
 - Tests: CUDSS 1, KernelAbstractions 0.10, MadNLP 0.11 and MadNLPGPU 0.11 are allowed.
 
 ### ✅ Compatibility
