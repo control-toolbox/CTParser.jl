@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was ambiguous with the `dot` of a numeric vector and a vector of nodes. The latter no
   longer takes a view of a dense array other than an `Array`.
 - Tests: CUDSS 1, KernelAbstractions 0.10, MadNLP 0.11 and MadNLPGPU 0.11 are allowed.
+- Tests: the comparison of the two solves of use case no. 5 on GPU with `:trapeze`, unstable
+  with the previous versions too (one solve is sometimes stopped at 10 iterations before
+  convergence), is recorded as broken when they disagree.
 
 ### ✅ Compatibility
 
