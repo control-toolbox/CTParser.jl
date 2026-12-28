@@ -1,0 +1,44 @@
+# The request of the release of CTParser v0.9.8, for the release workflow of CTActions.
+# Written by `release.jl facts`, completed by the agent after the human's validation, checked
+# by `release.jl request` and again by the workflow. The proposal is in .releases/v0.9.8.md.
+
+[release]
+package = "CTParser"
+version = "0.9.8"
+kind = "stable"
+mode = "autonomous"            # supervised or autonomous: the human's choice
+requested_by = "jbcaillau"    # the GitHub login of the person who validated the proposal
+reference = "0.9.7"
+base = "547a2050970bdbddceda3ed2cd263f32c2c7c345"
+
+[versions]
+ct_agents = "v0.5.0"
+ct_conventions = "v0.13.0"
+ctactions = "605712f"
+
+[facts]
+expected_version = "0.9.8"
+breaking = false
+feature = false
+rel4 = true
+rel7 = 6
+jump = "none"
+labels = ["run breakage", "run ci github-runner", "run ci kkt-runner", "run documentation", "documentation push preview"]
+
+[[review]]
+id = "pr-441"
+what = "#441 [AUTO] JuliaFormatter.jl run — touches src; not cited in the changelog since `v0.9.7`"
+verdict = "not-user-facing"   # covered, added, not-user-facing
+note = "formatting of one source file and two test files, no change of behaviour"
+
+[[review]]
+id = "pr-448"
+what = "#448 Support ExaModels 0.15 and MadNLP 0.11 — touches Project.toml, ext; not cited in the changelog since `v0.9.7`"
+verdict = "covered"   # covered, added, not-user-facing
+note = "in `[Unreleased]`, under Dependencies"
+
+[[review]]
+id = "compat-ExaModels"
+what = "`[compat]` of `ExaModels`: `0.12` → `0.12, 0.15`"
+verdict = "covered"   # covered, added, not-user-facing
+note = "in `[Unreleased]`, under Dependencies"
