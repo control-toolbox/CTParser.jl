@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-28
+
 ### 📦 Dependencies
 
-- **ExaModels 0.15 is supported** alongside 0.12, and with it KernelAbstractions 0.10. The method
+- **ExaModels 0.15 is supported** alongside 0.12, and with it KernelAbstractions 0.10
+  ([#448](https://github.com/control-toolbox/CTParser.jl/pull/448)). The method
   `ExaModels._hdrpass_val` that the extension adds for ExaModels 0.12 is declared by ExaModels 0.15
   itself, so it is now defined only before 0.15.
 - **GPUArrays 12.5**, which comes with these versions, defines `dot` on two views of GPU arrays, which
