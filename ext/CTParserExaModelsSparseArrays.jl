@@ -28,6 +28,16 @@ const ExaNode = Union{
 }
 const VecExaNode = StridedVector{T} where {T<:ExaNode}
 const MatExaNode = StridedMatrix{T} where {T<:ExaNode}
+const DotVecExaNode = Union{
+    DenseVector{T},
+    Base.ReinterpretArray{T,1},
+    Base.ReshapedArray{T,1,<:StridedArray},
+    SubArray{
+        T,
+        1,
+        <:Union{Array,Base.ReinterpretArray,Base.ReshapedArray{<:Any,<:Any,<:StridedArray}},
+    },
+} where {T<:ExaNode}
 
 # A sparse numeric vector, or a column or slice view of one. `SparseVectorUnion` is not
 # public, but it is the exact type SparseArrays dispatches `dot` on, unchanged from Julia
@@ -64,8 +74,12 @@ function _sparse_sum(f, q, x)
     return s
 end
 
-LinearAlgebra.dot(q::RealSparseVector, x::VecExaNode) = _sparse_sum((v, xi) -> v * xi, q, x)
-LinearAlgebra.dot(x::VecExaNode, q::RealSparseVector) = _sparse_sum((v, xi) -> xi * v, q, x)
+function LinearAlgebra.dot(q::RealSparseVector, x::DotVecExaNode)
+    return _sparse_sum((v, xi) -> v * xi, q, x)
+end
+function LinearAlgebra.dot(x::DotVecExaNode, q::RealSparseVector)
+    return _sparse_sum((v, xi) -> xi * v, q, x)
+end
 
 # Matrix of nodes times a sparse numeric vector: each row is a sum over the stored entries.
 function _row_sum(A, i, entries)

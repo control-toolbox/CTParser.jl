@@ -60,6 +60,24 @@ const _VEC_PAIRS = [
     (AbstractVector{<:Real}, VecExaNode),
     (VecExaNode, AbstractVector{<:Real}),
 ]
+# For `dot`: GPUArrays 12.5 defines it on two views of GPU arrays, which a `Strided` vector of
+# nodes and an `AbstractVector{<:Real}` both meet. This is `VecExaNode` without the views taken
+# directly on a dense array other than an `Array`; nested views and reshapes are kept.
+const DotVecExaNode = Union{
+    DenseVector{T},
+    Base.ReinterpretArray{T,1},
+    Base.ReshapedArray{T,1,<:StridedArray},
+    SubArray{
+        T,
+        1,
+        <:Union{Array,Base.ReinterpretArray,Base.ReshapedArray{<:Any,<:Any,<:StridedArray}},
+    },
+} where {T<:ExaNode}
+const _DOT_PAIRS = [
+    (VecExaNode, VecExaNode),
+    (AbstractVector{<:Real}, DotVecExaNode),
+    (DotVecExaNode, AbstractVector{<:Real}),
+]
 const _MAT_PAIRS = [
     (MatExaNode, MatExaNode),
     (AbstractMatrix{<:Real}, MatExaNode),
