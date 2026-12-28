@@ -3,7 +3,7 @@
 Breaking changes in CTParser releases, and how to migrate. Tracked from the 0.8.15
 baseline onward; see [CHANGELOG.md](CHANGELOG.md) for the full record.
 
-## Non-breaking note (Unreleased)
+## Non-breaking note (0.9.8)
 
 - ExaModels 0.15 is allowed alongside 0.12. In the ExaModels extension, the internal `dot` of a numeric vector and a vector of nodes no longer takes a view of a dense array other than an `Array`. **No breaking change**; no migration required.
 
